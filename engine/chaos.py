@@ -1,6 +1,6 @@
 ﻿from dataclasses import dataclass
 from engine.faults import PartitionedNetwork
-from engine.replication import LogEntry, compute_commit_index
+from engine.replication import LogEntry
 from engine.state_machine import KVStateMachine
 
 
@@ -10,6 +10,26 @@ class ChaosReport:
     majority_commits: int
     blocked_writes: int
     converged: bool
+
+
+def _quorum_commit_index(
+    match_indices: list[int],
+    log_entries: list[LogEntry],
+    current_term: int,
+    cluster_size: int,
+) -> int:
+    quorum = (cluster_size // 2) + 1
+    by_index = {entry.index: entry.term for entry in log_entries}
+    candidates = sorted(set(match_indices), reverse=True)
+    for idx in candidates:
+        if idx <= 0:
+            continue
+        if by_index.get(idx) != current_term:
+            continue
+        replicated_count = sum(1 for m in match_indices if m >= idx)
+        if replicated_count >= quorum:
+            return idx
+    return 0
 
 
 def apply_entries_to_kv(entries: list[LogEntry], up_to_index: int) -> KVStateMachine:
@@ -38,14 +58,13 @@ def run_partition_chaos_round(
     candidate_entry: LogEntry,
     current_term: int,
 ) -> tuple[bool, int, list[LogEntry]]:
-    # Isolate majority group (including leader) from minority peers
     minority = {node_id for node_id in ([leader_id] + followers) if node_id not in majority_peers}
     groups = [set(majority_peers) | {leader_id}]
     if minority:
         groups.append(minority)
     network.isolate(groups)
 
-    acks = 1  # leader itself
+    acks = 1
     reachable_match_indices = [len(base_log) + 1]
 
     for follower in followers:
@@ -59,9 +78,10 @@ def run_partition_chaos_round(
         return False, 0, list(base_log)
 
     updated_log = list(base_log) + [candidate_entry]
-    commit_idx = compute_commit_index(
+    commit_idx = _quorum_commit_index(
         match_indices=reachable_match_indices,
         log_entries=updated_log,
         current_term=current_term,
+        cluster_size=cluster_size,
     )
     return True, commit_idx, updated_log
