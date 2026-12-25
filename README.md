@@ -2,8 +2,6 @@
 
 A fault-tolerant distributed key-value storage engine built from scratch in Python. QuorumKV implements Raft consensus primitives, quorum-backed log replication, SQLite WAL crash recovery, deterministic fault injection, and partition chaos verification—backed by 23 `pytest` unit, async, and simulation tests.
 
-> **Milestone:** `v0.6.0-phase6` · Phases 1–6 complete · In-memory cluster transport
-
 ## Core Guarantees & Verification
 
 - **Single-leader safety:** Rejects stale candidate terms, resets votes on higher terms, and enforces one vote per term with term-then-index log freshness checks.
