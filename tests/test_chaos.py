@@ -10,16 +10,16 @@ from engine.replication import LogEntry
 
 def test_minority_partition_blocks_commit_and_preserves_state():
     net = PartitionedNetwork(policy=FaultPolicy(drop_rate=0.0))
-    base_log = [LogEntry(term=1, index=1, command="PUT env=prod")]
+    base_log = [LogEntry(term=1, index=1, command="PUT env prod")]
 
     committed, commit_idx, resulting_log = run_partition_chaos_round(
         cluster_size=3,
         leader_id="node-1",
         followers=["node-2", "node-3"],
-        majority_peers={"node-1"},  # only leader + minority split if node-2 is isolated
+        majority_peers={"node-1"},
         network=net,
         base_log=base_log,
-        candidate_entry=LogEntry(term=2, index=2, command="PUT env=stale"),
+        candidate_entry=LogEntry(term=2, index=2, command="PUT env stale"),
         current_term=2,
     )
 
@@ -30,8 +30,8 @@ def test_minority_partition_blocks_commit_and_preserves_state():
 
 def test_majority_partition_commits_and_healed_replicas_converge():
     net = PartitionedNetwork(policy=FaultPolicy(drop_rate=0.0))
-    base_log = [LogEntry(term=1, index=1, command="PUT key=v1")]
-    entry_2 = LogEntry(term=2, index=2, command="PUT key=v2")
+    base_log = [LogEntry(term=1, index=1, command="PUT key v1")]
+    entry_2 = LogEntry(term=2, index=2, command="PUT key v2")
 
     committed, commit_idx, log_after = run_partition_chaos_round(
         cluster_size=3,
@@ -47,11 +47,10 @@ def test_majority_partition_commits_and_healed_replicas_converge():
     assert committed is True
     assert commit_idx == 2
 
-    # Heal partition and verify all 3 replicas converge to identical KV state
     net.heal()
-    node_1_kv = apply_entries_to_kv(log_after, commit_idx).data
-    node_2_kv = apply_entries_to_kv(log_after, commit_idx).data
-    node_3_kv = apply_entries_to_kv(log_after, commit_idx).data
+    node_1_kv = dict(apply_entries_to_kv(log_after, commit_idx)._data)
+    node_2_kv = dict(apply_entries_to_kv(log_after, commit_idx)._data)
+    node_3_kv = dict(apply_entries_to_kv(log_after, commit_idx)._data)
 
     assert replicas_converged({
         "node-1": node_1_kv,
@@ -68,12 +67,12 @@ def test_deterministic_multi_round_chaos_report():
     blocked_writes = 0
 
     scenarios = [
-        ({"node-1", "node-2"}, "PUT a=1"),
-        ({"node-1"}, "PUT a=blocked"),
-        ({"node-1", "node-3"}, "PUT b=2"),
+        ({"node-1", "node-2"}, "PUT a 1"),
+        ({"node-1"}, "PUT a blocked"),
+        ({"node-1", "node-3"}, "PUT b 2"),
     ]
 
-    for idx, (majority, cmd) in enumerate(scenarios, start=1):
+    for _, (majority, cmd) in enumerate(scenarios, start=1):
         entry = LogEntry(term=2, index=len(log) + 1, command=cmd)
         ok, commit_idx, log = run_partition_chaos_round(
             cluster_size=3,
@@ -91,7 +90,7 @@ def test_deterministic_multi_round_chaos_report():
         else:
             blocked_writes += 1
 
-    final_kv = apply_entries_to_kv(log, len(log)).data
+    final_kv = dict(apply_entries_to_kv(log, len(log))._data)
     report = ChaosReport(
         rounds=len(scenarios),
         majority_commits=majority_commits,
