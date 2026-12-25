@@ -1,4 +1,4 @@
-# QuorumKV
+﻿# QuorumKV
 
 Headless Raft consensus engine and key-value store in Python (syncio + SQLite WAL).
 
