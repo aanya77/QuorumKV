@@ -1,14 +1,68 @@
 # QuorumKV
 
-Fault-tolerant distributed key-value store in Python with Raft consensus, asyncio election/replication, and SQLite WAL crash recovery.
+A fault-tolerant distributed key-value storage engine built from scratch in Python. QuorumKV implements Raft consensus primitives, quorum-backed log replication, and SQLite WAL crash recovery, verified by 18 deterministic unit and async tests.
 
-## Milestones (Phases 1-4)
-- Phase 1: Config, JSON logger, RaftNode, raft.proto
-- Phase 2: RequestVote rules, quorum math, 3-node sim, asyncio timers/heartbeats
-- Phase 3: KVStateMachine, AppendEntries checks, quorum commits, KVClusterCoordinator
-- Phase 4: PersistentRaftStorage (SQLite WAL) and DurableReplica crash recovery
+> **Milestone:** `v0.4.0-phase4` · Phases 1–4 complete · In-memory cluster transport
 
-## Run Tests
-`powershell
+## Core Guarantees Implemented
+
+- **Single-leader safety:** Rejects stale candidate terms, resets votes on higher terms, and enforces one vote per term with term-then-index log freshness checks.
+- **Automatic failure recovery:** Randomized `asyncio` election timeouts and heartbeats detect silent leaders and re-elect a new leader without manual intervention.
+- **Consistent quorum replication:** `AppendEntries` verifies `(prev_log_index, prev_log_term)`, truncates conflicting tails, and commits entries only after a majority `(N // 2) + 1` holds them in the current term.
+- **Crash-safe persistence:** Hard state (`current_term`, `voted_for`) and log entries persist to SQLite with `WAL` journaling and `FULL` synchronous writes before replay into the KV state machine.
+
+## Architecture Flow
+
+```text
+Client Write (PUT / DELETE)
+          │
+          ▼
+  KVClusterCoordinator  ──(AppendEntries)──▶  Follower Replicas (in-memory)
+          │                                            │
+     majority ack?                               consistency check
+     (N // 2) + 1                                + tail truncation
+          │
+          ▼
+  Advance commit_index  ──▶  PersistentRaftStorage (SQLite WAL)
+          │
+          ▼
+  KVStateMachine.apply()  (idempotent via last_applied_index)
+```
+
+## Module Map
+
+| Path | Responsibility |
+| :--- | :--- |
+| `proto/raft.proto` | Protobuf contract for `RequestVote` and `AppendEntries` RPCs |
+| `engine/config.py` | Immutable `NodeConfig` and cluster peer topology |
+| `engine/logger.py` | Structured UTC JSON event logging |
+| `engine/node.py` | `RaftNode` state, `(N // 2) + 1` quorum math, role transitions |
+| `engine/election.py` | Pure `RequestVote` evaluation and log up-to-date checks |
+| `engine/cluster_sim.py` | In-memory 3-node election simulator |
+| `engine/runtime.py` | `asyncio` election timer and heartbeat runner (`AsyncClusterRunner`) |
+| `engine/state_machine.py` | Deterministic `KVStateMachine` (`PUT`, `GET`, `DELETE`) |
+| `engine/replication.py` | Log consistency checks and quorum `commit_index` calculation |
+| `engine/kv_cluster.py` | Quorum-backed write coordinator (`KVClusterCoordinator`) |
+| `engine/storage.py` | SQLite WAL storage engine (`PersistentRaftStorage`) |
+| `engine/recovery.py` | Restart state reload and log replay (`DurableReplica`) |
+| `tests/` | 18 `pytest` unit, async, replication, and recovery tests |
+
+## Running Tests
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install pytest pytest-asyncio
 python -m pytest
-`
+```
+
+**Latest run:** `18 passed` covering election safety, double-leadership prevention, async re-election recovery, log conflict truncation, quorum commits, SQLite WAL durability, and crash replay.
+
+## Current Limitations & Roadmap
+
+- **In-memory transport:** Nodes currently communicate in-process rather than over gRPC/TCP sockets (`proto/raft.proto` defines the target contract).
+- **No async retry loop:** `KVClusterCoordinator.submit_write` rolls back if quorum cannot be reached rather than retrying lagging followers in the background.
+- **Planned next steps:**
+  - Deterministic fault injection and network partition simulation
+  - Consistency and chaos verification suites
+  - FastAPI/WebSocket control plane and throughput/latency benchmarks
