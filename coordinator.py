@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
@@ -38,11 +38,11 @@ class QuorumCoordinator:
         nodes: list[NodeAddr],
         read_quorum: int | None = None,
         write_quorum: int | None = None,
-        timeout: float = 1.5,
-    ) -> None:
+        timeout: float = 1.5, cas_retries: int = 2) -> None:
         if not nodes:
             raise ValueError("nodes must not be empty")
         self.nodes = list(nodes)
+        self.cas_retries = max(0, int(cas_retries))
         n = len(self.nodes)
         self.write_quorum = (n // 2) + 1 if write_quorum is None else write_quorum
         self.read_quorum = (n // 2) + 1 if read_quorum is None else read_quorum
@@ -83,30 +83,46 @@ class QuorumCoordinator:
                 paired.append((addr, res))
         return paired
 
+
+    async def _retry_cas(self, fn):
+        last_err = None
+        for attempt in range(self.cas_retries + 1):
+            try:
+                return await fn()
+            except (StaleWriteError, QuorumError) as exc:
+                last_err = exc
+                if attempt >= self.cas_retries:
+                    raise
+                await asyncio.sleep(0.02 * (attempt + 1))
+        if last_err is not None:
+            raise last_err
+
     async def put(self, key: str, value: str) -> QuorumResult:
-        responses = await self._fanout({"op": "get", "key": key})
-        max_version = 0
-        for _, res in responses:
-            if isinstance(res, dict) and res.get("found"):
-                max_version = max(max_version, int(res.get("version", 0)))
-        next_version = max_version + 1
+        async def _attempt():
+            responses = await self._fanout({"op": "get", "key": key})
+            max_version = 0
+            for _, res in responses:
+                if isinstance(res, dict) and res.get("found"):
+                    max_version = max(max_version, int(res.get("version", 0)))
+            next_version = max_version + 1
 
-        write_results = await self._fanout(
-            {"op": "put", "key": key, "value": value, "version": next_version, "strict": True}
-        )
-        acks = sum(1 for _, res in write_results if isinstance(res, dict))
-        if acks < self.write_quorum:
-            raise QuorumError(f"write quorum not met: {acks}/{self.write_quorum}")
+            write_results = await self._fanout(
+                {"op": "put", "key": key, "value": value, "version": next_version, "strict": True}
+            )
+            acks = sum(1 for _, res in write_results if isinstance(res, dict))
+            if acks < self.write_quorum:
+                raise QuorumError(f"write quorum not met: {acks}/{self.write_quorum}")
 
-        return QuorumResult(
-            key=key,
-            found=True,
-            value=value,
-            version=next_version,
-            deleted=False,
-            acks=acks,
-        )
+            return QuorumResult(
+                key=key,
+                found=True,
+                value=value,
+                version=next_version,
+                deleted=False,
+                acks=acks,
+            )
 
+        return await self._retry_cas(_attempt)
     async def delete(self, key: str) -> QuorumResult:
         responses = await self._fanout({"op": "get", "key": key})
         max_version = 0

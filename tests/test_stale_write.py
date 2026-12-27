@@ -64,3 +64,33 @@ def test_stale_write_rejected_when_replica_ahead(tmp_path):
                 await s.stop()
 
     asyncio.run(_run())
+def test_concurrent_cas_writers_converge(tmp_path):
+    async def _run():
+        servers = []
+        addrs = []
+        for i in range(3):
+            s = KVNodeServer("127.0.0.1", 0, tmp_path / f"cas_node_{i}.db")
+            await s.start()
+            port = s._server.sockets[0].getsockname()[1]
+            servers.append(s)
+            addrs.append(NodeAddr("127.0.0.1", port))
+
+        try:
+            coordinators = [
+                QuorumCoordinator(addrs, read_quorum=2, write_quorum=2, timeout=2.0, cas_retries=5)
+                for _ in range(4)
+            ]
+            async def _staggered_put(coord, idx):
+                await asyncio.sleep(0.02 * idx)
+                return await coord.put("counter", f"val_{idx}")
+
+            results = await asyncio.gather(
+                *[_staggered_put(c, i) for i, c in enumerate(coordinators)]
+            )
+            versions = sorted(r.version for r in results)
+            assert len(set(versions)) == len(results)
+        finally:
+            for s in servers:
+                await s.stop()
+
+    asyncio.run(_run())
