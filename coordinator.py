@@ -28,6 +28,10 @@ class QuorumError(RuntimeError):
     pass
 
 
+class StaleWriteError(QuorumError):
+    pass
+
+
 class QuorumCoordinator:
     def __init__(
         self,
@@ -56,7 +60,10 @@ class QuorumCoordinator:
             await asyncio.wait_for(writer.drain(), timeout=self.timeout)
             resp = await asyncio.wait_for(read_message(reader), timeout=self.timeout)
             if not resp.get("ok"):
-                raise QuorumError(str(resp.get("error", "node error")))
+                err = str(resp.get("error", "node error"))
+                if err == "stale_write":
+                    raise StaleWriteError(f"stale write conflict (current_version={resp.get('current_version')}")
+                raise QuorumError(err)
             return resp
         finally:
             writer.close()
@@ -85,7 +92,7 @@ class QuorumCoordinator:
         next_version = max_version + 1
 
         write_results = await self._fanout(
-            {"op": "put", "key": key, "value": value, "version": next_version}
+            {"op": "put", "key": key, "value": value, "version": next_version, "strict": True}
         )
         acks = sum(1 for _, res in write_results if isinstance(res, dict))
         if acks < self.write_quorum:
@@ -109,7 +116,7 @@ class QuorumCoordinator:
         next_version = max_version + 1
 
         write_results = await self._fanout(
-            {"op": "delete", "key": key, "version": next_version}
+            {"op": "delete", "key": key, "version": next_version, "strict": True}
         )
         acks = sum(1 for _, res in write_results if isinstance(res, dict))
         if acks < self.write_quorum:
