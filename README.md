@@ -19,7 +19,7 @@ Zero external runtime dependencies — pure stdlib networking, durability, and q
 
 ---
 
-## 🏗 Architecture
+##  Architecture
 
 ```text
   Client / Admin HTTP (/health, /inspect)
