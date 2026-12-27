@@ -5,13 +5,6 @@
 **A fault-tolerant, distributed key-value store built from scratch in Python.**  
 Zero external runtime dependencies — pure stdlib networking, durability, and quorum consistency.
 
-![Python](https://img.shields.io/badge/Python-3.10+-3776AB?style=flat-square&logo=python&logoColor=white)
-![SQLite](https://img.shields.io/badge/SQLite-WAL%20Mode-003B57?style=flat-square&logo=sqlite&logoColor=white)
-![Asyncio](https://img.shields.io/badge/Transport-Asyncio%20TCP-4B8BBE?style=flat-square)
-![Tests](https://img.shields.io/badge/Tests-8%20Passing-2EA44F?style=flat-square)
-
-[Architecture](#-architecture) • [Modules](#-modules) • [Guarantees](#-key-guarantees) • [Quick Start](#-quick-start)
-
 </div>
 
 ---
