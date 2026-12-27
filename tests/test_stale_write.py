@@ -94,3 +94,25 @@ def test_concurrent_cas_writers_converge(tmp_path):
                 await s.stop()
 
     asyncio.run(_run())
+
+def test_majority_down_fails_fast_with_zero_cas_retries(tmp_path):
+    async def _run():
+        servers = []
+        addrs = []
+        for i in range(3):
+            s = KVNodeServer("127.0.0.1", 0, tmp_path / f"down_{i}.db")
+            await s.start()
+            port = s._server.sockets[0].getsockname()[1]
+            servers.append(s)
+            addrs.append(NodeAddr("127.0.0.1", port))
+
+        try:
+            await servers[1].stop()
+            await servers[2].stop()
+            coord = QuorumCoordinator(addrs, read_quorum=2, write_quorum=2, timeout=0.2, cas_retries=0)
+            with pytest.raises(Exception):
+                await coord.put("config", "unreachable")
+        finally:
+            await servers[0].stop()
+
+    asyncio.run(_run())
