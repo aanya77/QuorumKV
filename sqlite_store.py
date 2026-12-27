@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -12,6 +12,17 @@ class KVEntry:
     value: str | None
     version: int
     deleted: bool
+
+
+
+class StaleWriteError(RuntimeError):
+    def __init__(self, key: str, current_version: int, incoming_version: int) -> None:
+        self.key = key
+        self.current_version = current_version
+        self.incoming_version = incoming_version
+        super().__init__(
+            f"stale write for key={key!r}: incoming version {incoming_version} <= current {current_version}"
+        )
 
 
 class SQLiteKVStore:
@@ -41,10 +52,12 @@ class SQLiteKVStore:
                 """
             )
 
-    def put(self, key: str, value: str, version: int | None = None) -> KVEntry:
+    def put(self, key: str, value: str, version: int | None = None, strict: bool = False) -> KVEntry:
         with self._lock:
             current = self._get_unlocked(key)
             next_version = (current.version + 1) if (version is None and current) else (version or 1)
+            if current and strict and next_version <= current.version:
+                raise StaleWriteError(key, current.version, next_version)
             if current and next_version < current.version:
                 return current
 
@@ -62,10 +75,12 @@ class SQLiteKVStore:
                 )
             return KVEntry(key=key, value=value, version=next_version, deleted=False)
 
-    def delete(self, key: str, version: int | None = None) -> KVEntry:
+    def delete(self, key: str, version: int | None = None, strict: bool = False) -> KVEntry:
         with self._lock:
             current = self._get_unlocked(key)
             next_version = (current.version + 1) if (version is None and current) else (version or 1)
+            if current and strict and next_version <= current.version:
+                raise StaleWriteError(key, current.version, next_version)
             if current and next_version < current.version:
                 return current
 

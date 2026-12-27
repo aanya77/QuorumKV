@@ -1,11 +1,11 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import asyncio
 from pathlib import Path
 from typing import Any
 
 from framing import encode_message, read_message
-from sqlite_store import SQLiteKVStore
+from sqlite_store import SQLiteKVStore, StaleWriteError
 
 
 class KVNodeServer:
@@ -62,7 +62,11 @@ class KVNodeServer:
             value = str(req.get("value", ""))
             version = req.get("version")
             ver_int = int(version) if isinstance(version, int) and not isinstance(version, bool) else None
-            entry = self.store.put(key, value, version=ver_int)
+            strict = bool(req.get("strict", False))
+            try:
+                entry = self.store.put(key, value, version=ver_int, strict=strict)
+            except StaleWriteError as exc:
+                return {"ok": False, "error": "stale_write", "current_version": exc.current_version}
             return {
                 "ok": True,
                 "key": entry.key,
